@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as api from './api'
-import Preview from './Preview'
+import Preview, { recordingSupported, type PreviewHandle } from './Preview'
+import { useAppMode } from './mode'
+import { clientAutoCut, loadLocalFile, releaseLocal } from './clientMedia'
+import { VARIETY_PRESET, creditsToText, parseCreditsText } from './clientGraphics'
 import type {
   Aspect, BgmSettings, CreditKind, CreditLine, CreditsStyle, Cut, JobStatus, MediaItem, Pacing, RenderSettings,
 } from './types'
@@ -69,18 +72,36 @@ export default function App() {
 
   const [job, setJob] = useState<JobStatus | null>(null)
   const pollRef = useRef<number | null>(null)
+  const mode = useAppMode()
+  const standalone = mode === 'standalone'
+  const previewRef = useRef<PreviewHandle>(null)
+  const [recSupported, setRecSupported] = useState(false)
+  const [recording, setRecording] = useState(false)
+  const [recProgress, setRecProgress] = useState(0)
+  const [recUrl, setRecUrl] = useState<string | null>(null)
+  const [recExt, setRecExt] = useState('webm')
+  useEffect(() => setRecSupported(recordingSupported()), [])
   const videoInput = useRef<HTMLInputElement>(null)
   const audioInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
+    const localPreset = () => {
+      setCredits(parseCreditsText(VARIETY_PRESET))
+      setRawText(VARIETY_PRESET)
+    }
+    if (mode === 'detecting') return
+    if (standalone) {
+      localPreset()
+      return
+    }
     api
       .creditsPreset()
       .then((p) => {
         setCredits(p.lines)
         setRawText(p.text)
       })
-      .catch(() => undefined)
-  }, [])
+      .catch(localPreset)
+  }, [mode, standalone])
 
   const run = async (label: string, fn: () => Promise<void>) => {
     setBusy(label)
@@ -95,10 +116,10 @@ export default function App() {
   }
 
   const addVideoFiles = (files: FileList | null) =>
-    run('動画をアップロード中…', async () => {
+    run(standalone ? '動画を読み込み中…' : '動画をアップロード中…', async () => {
       if (!files) return
       for (const f of Array.from(files)) {
-        const m = await api.uploadMedia(f, 'video')
+        const m = standalone ? await loadLocalFile(f, 'video') : await api.uploadMedia(f, 'video')
         setVideos((v) => [...v, m])
       }
     })
@@ -113,7 +134,8 @@ export default function App() {
   const removeVideo = (id: string) => {
     setVideos((v) => v.filter((x) => x.id !== id))
     setCuts((c) => c.filter((x) => x.video_id !== id))
-    api.deleteMedia(id).catch(() => undefined)
+    if (standalone) releaseLocal(videos.find((x) => x.id === id) ?? null)
+    else api.deleteMedia(id).catch(() => undefined)
   }
 
   const setBgmFrom = (m: MediaItem) => {
@@ -122,9 +144,9 @@ export default function App() {
   }
 
   const addAudioFile = (files: FileList | null) =>
-    run('BGMをアップロード中…', async () => {
+    run(standalone ? 'BGMを読み込み中…' : 'BGMをアップロード中…', async () => {
       if (!files || !files[0]) return
-      setBgmFrom(await api.uploadMedia(files[0], 'audio'))
+      setBgmFrom(standalone ? await loadLocalFile(files[0], 'audio') : await api.uploadMedia(files[0], 'audio'))
     })
 
   const addYoutubeBgm = () =>
@@ -138,6 +160,17 @@ export default function App() {
   const generateCuts = () =>
     run('AI自動カット構成中…（シーン・動きを解析しています）', async () => {
       const target = targetMode === 'manual' ? manualTarget : null
+      if (standalone) {
+        let tgt = target ?? 30
+        if (target === null && bgmItem) tgt = Math.max(3, bgmItem.duration - bgm.start)
+        const r = await clientAutoCut(videos, tgt, pacing, Math.floor(Math.random() * 1e9), (m) => setBusy(m))
+        setCuts(r.cuts)
+        setCutInfo(
+          `${r.cuts.length}カット / 合計 ${r.total_duration.toFixed(1)}秒（目標 ${r.target_duration.toFixed(1)}秒）` +
+            ` ・ 検出シーン切替 ${r.scenes}箇所 ・ ブラウザ内自動編集`,
+        )
+        return
+      }
       const r = await api.autoCut({
         video_ids: videos.map((v) => v.id),
         pacing,
@@ -181,8 +214,8 @@ export default function App() {
   const switchCreditMode = async (mode: 'structured' | 'raw') => {
     if (mode === creditMode) return
     try {
-      if (mode === 'raw') setRawText(await api.creditsToText(credits))
-      else setCredits(await api.parseCredits(rawText))
+      if (mode === 'raw') setRawText(standalone ? creditsToText(credits) : await api.creditsToText(credits))
+      else setCredits(standalone ? parseCreditsText(rawText) : await api.parseCredits(rawText))
       setCreditMode(mode)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -191,17 +224,39 @@ export default function App() {
 
   const applyRaw = () =>
     run('テキストを反映中…', async () => {
-      setCredits(await api.parseCredits(rawText))
+      setCredits(standalone ? parseCreditsText(rawText) : await api.parseCredits(rawText))
     })
 
   const loadPreset = () =>
     run('プリセット読込中…', async () => {
-      const p = await api.creditsPreset()
+      if (standalone) {
+        setCredits(parseCreditsText(VARIETY_PRESET))
+        setRawText(VARIETY_PRESET)
+        return
+      }
+      const p = await api.creditsPreset().catch(() => ({ text: VARIETY_PRESET, lines: parseCreditsText(VARIETY_PRESET) }))
       setCredits(p.lines)
       setRawText(p.text)
     })
 
   const previewDuration = durationMode === 'manual' ? manualDuration : null
+
+  const recordWebm = () =>
+    run('録画の準備中…', async () => {
+      if (creditMode === 'raw') setCredits(parseCreditsText(rawText))
+      if (recUrl) URL.revokeObjectURL(recUrl)
+      setRecUrl(null)
+      setRecording(true)
+      setRecProgress(0)
+      setBusy('録画中… プレビューを最後まで再生します（この画面を表示したままお待ちください）')
+      try {
+        const blob = await previewRef.current!.record((p) => setRecProgress(p))
+        setRecExt(blob.type.includes('mp4') ? 'mp4' : 'webm')
+        setRecUrl(URL.createObjectURL(blob))
+      } finally {
+        setRecording(false)
+      }
+    })
 
   const renderNow = () =>
     run('レンダリング開始…', async () => {
@@ -245,6 +300,13 @@ export default function App() {
         </div>
       </header>
 
+      {standalone && (
+        <div className="mode-note">
+          <strong>ブラウザ単体モード</strong>：動画・BGMの読み込み、自動カット構成、プレビューはこの端末のブラウザ内だけで動作します。
+          YouTube URLの読み込みとサーバーでのMP4書き出しは、バックエンドを起動したローカル環境／Dockerでのみ利用できます。
+        </div>
+      )}
+
       {(busy || error) && (
         <div className={`banner ${error ? 'error' : ''}`}>
           {error ? `エラー: ${error}` : busy}
@@ -260,6 +322,8 @@ export default function App() {
         <section className="panel preview-panel">
           <h2>プレビュー</h2>
           <Preview
+            ref={previewRef}
+            standalone={standalone}
             videos={videos}
             cuts={cuts}
             credits={credits}
@@ -321,9 +385,47 @@ export default function App() {
             </label>
           </div>
           <div className="render-box">
-            <button className="btn gold big" disabled={cuts.length === 0 || !!busy || job?.status === 'running'} onClick={renderNow}>
+            {standalone ? (
+              <>
+                <button
+                  className="btn gold big"
+                  disabled={!recSupported || recording || !!busy}
+                  onClick={recordWebm}
+                >
+                  ● {recExt === 'mp4' ? 'MP4' : 'WebM'}で録画して保存
+                </button>
+                {!recSupported && (
+                  <div className="muted">
+                    このブラウザは録画（MediaRecorder）に対応していないため、書き出しはできません。プレビュー再生でお楽しみください。
+                  </div>
+                )}
+                <div className="muted">
+                  MP4の高画質書き出し（サーバーレンダリング）は、バックエンドを起動したローカル環境／Dockerで利用できます。
+                  {recSupported && 'ブラウザ録画はプレビューを実時間で再生しながら記録するため、再生時間と同じだけかかります。'}
+                </div>
+                {recording && (
+                  <div className="job">
+                    <div className="progress">
+                      <div className="progress-bar" style={{ width: `${Math.round(recProgress * 100)}%` }} />
+                    </div>
+                    <div className="job-msg">録画中 {Math.round(recProgress * 100)}%</div>
+                  </div>
+                )}
+                {recUrl && !recording && (
+                  <div className="job">
+                    <video className="result-video" src={recUrl} controls playsInline />
+                    <a className="btn primary" href={recUrl} download={`ending.${recExt}`}>
+                      ⬇ ending.{recExt} を保存
+                    </a>
+                    <div className="muted">iPhone で保存できない場合は、動画を長押しして「ビデオを保存」を選んでください。</div>
+                  </div>
+                )}
+              </>
+            ) : (
+            <button className="btn gold big" disabled={cuts.length === 0 || !!busy || job?.status === 'running' || mode === 'detecting'} onClick={renderNow}>
               ● MP4を書き出す
             </button>
+            )}
             {job && (
               <div className="job">
                 <div className="progress">
@@ -334,7 +436,7 @@ export default function App() {
                 </div>
                 {job.status === 'done' && (
                   <>
-                    <video className="result-video" src={`/api/jobs/${job.id}/download`} controls />
+                    <video className="result-video" src={`/api/jobs/${job.id}/download`} controls playsInline />
                     <a className="btn primary" href={`/api/jobs/${job.id}/download`} download="ending.mp4">
                       ⬇ ending.mp4 をダウンロード
                     </a>
@@ -375,14 +477,16 @@ export default function App() {
             <div className="row">
               <input
                 className="grow"
-                placeholder="YouTube の URL を入力"
+                placeholder={standalone ? 'YouTube URL（バックエンド起動時のみ）' : 'YouTube の URL を入力'}
+                disabled={standalone}
                 value={ytVideoUrl}
                 onChange={(e) => setYtVideoUrl(e.target.value)}
               />
-              <button className="btn" disabled={!ytVideoUrl || !!busy} onClick={addYoutubeVideo}>
+              <button className="btn" disabled={!ytVideoUrl || !!busy || standalone} onClick={addYoutubeVideo}>
                 URLから追加
               </button>
             </div>
+            {standalone && <div className="muted">YouTube URLからの動画の読み込みは、バックエンドを起動したローカル環境／Dockerでのみ利用できます。動画ファイルを選択してください。</div>}
             <ul className="media-list">
               {videos.map((v, i) => (
                 <li key={v.id}>
@@ -392,7 +496,7 @@ export default function App() {
                       {i + 1}. {v.name}
                     </div>
                     <div className="muted">
-                      {fmtDur(v.duration)} ・ {v.width}x{v.height} ・ {v.source === 'youtube' ? 'YouTube' : 'アップロード'}
+                      {fmtDur(v.duration)} ・ {v.width}x{v.height} ・ {v.source === 'youtube' ? 'YouTube' : v.source === 'local' ? '端末内ファイル' : 'アップロード'}
                     </div>
                   </div>
                   <button className="btn small danger" onClick={() => removeVideo(v.id)}>
@@ -423,14 +527,16 @@ export default function App() {
               />
               <input
                 className="grow"
-                placeholder="YouTube の URL（音源を抽出）"
+                placeholder={standalone ? 'YouTube URL（バックエンド起動時のみ）' : 'YouTube の URL（音源を抽出）'}
+                disabled={standalone}
                 value={ytBgmUrl}
                 onChange={(e) => setYtBgmUrl(e.target.value)}
               />
-              <button className="btn" disabled={!ytBgmUrl || !!busy} onClick={addYoutubeBgm}>
+              <button className="btn" disabled={!ytBgmUrl || !!busy || standalone} onClick={addYoutubeBgm}>
                 URLから取得
               </button>
             </div>
+            {standalone && <div className="muted">YouTube URLからの音源の読み込みは、バックエンドを起動したローカル環境／Dockerでのみ利用できます。音声ファイルを選択してください。</div>}
             {bgmItem && (
               <div className="bgm-info">
                 <div className="media-name">♪ {bgmItem.name}</div>

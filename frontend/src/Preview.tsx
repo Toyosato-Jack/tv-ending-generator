@@ -1,6 +1,93 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { creditsPreviewBlob, getLayout } from './api'
 import type { Aspect, CreditLine, CreditsStyle, Cut, Layout, MediaItem } from './types'
+import { assetUrl, clientLayout, renderCreditsCanvas } from './clientGraphics'
+
+export interface PreviewHandle {
+  /** Record the preview playback (canvas + BGM) to WebM in real time. */
+  record: (onProgress?: (p: number) => void) => Promise<Blob>
+  canRecord: () => boolean
+}
+
+export function recordingSupported(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof MediaRecorder !== 'undefined' &&
+    typeof HTMLCanvasElement !== 'undefined' &&
+    typeof HTMLCanvasElement.prototype.captureStream === 'function'
+  )
+}
+
+function pickMime(): string | undefined {
+  const cands = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']
+  for (const c of cands) {
+    try {
+      if (MediaRecorder.isTypeSupported(c)) return c
+    } catch {
+      /* ignore */
+    }
+  }
+  return undefined
+}
+
+/** Built-in demo animation shown inside the porthole when no cut is available. */
+function drawDemo(ctx: CanvasRenderingContext2D, L: Layout, t: number) {
+  const { cx, cy, radius: R } = L
+  const g = ctx.createRadialGradient(cx, cy, R * 0.1, cx, cy, R)
+  const hue = (t * 25) % 360
+  g.addColorStop(0, `hsl(${(hue + 40) % 360}, 90%, 60%)`)
+  g.addColorStop(0.6, `hsl(${(hue + 220) % 360}, 70%, 35%)`)
+  g.addColorStop(1, '#070b1e')
+  ctx.fillStyle = g
+  ctx.fillRect(cx - R, cy - R, R * 2, R * 2)
+  // rotating light rays
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.rotate(t * 0.35)
+  for (let i = 0; i < 12; i++) {
+    ctx.rotate((Math.PI * 2) / 12)
+    ctx.fillStyle = i % 2 ? 'rgba(255, 220, 120, 0.16)' : 'rgba(255, 255, 255, 0.08)'
+    ctx.beginPath()
+    ctx.moveTo(0, 0)
+    ctx.arc(0, 0, R * 1.5, -0.13, 0.13)
+    ctx.closePath()
+    ctx.fill()
+  }
+  ctx.restore()
+  // orbiting glowing orbs
+  for (let i = 0; i < 7; i++) {
+    const a = t * (0.6 + i * 0.13) + (i * Math.PI * 2) / 7
+    const rr = R * (0.35 + 0.25 * Math.sin(t * 0.7 + i))
+    const x = cx + Math.cos(a) * rr
+    const y = cy + Math.sin(a * 1.3) * rr
+    const size = R * (0.06 + 0.04 * Math.sin(t * 2 + i))
+    const og = ctx.createRadialGradient(x, y, 0, x, y, size * 2.2)
+    og.addColorStop(0, 'rgba(255,255,255,0.95)')
+    og.addColorStop(0.4, `hsla(${(hue + i * 50) % 360}, 95%, 65%, 0.8)`)
+    og.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = og
+    ctx.beginPath()
+    ctx.arc(x, y, size * 2.2, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  // caption
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  const fs = Math.round(R * 0.17)
+  ctx.font = `bold ${fs}px "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif`
+  ctx.lineJoin = 'round'
+  ctx.lineWidth = fs * 0.22
+  ctx.strokeStyle = '#0a1230'
+  ctx.strokeText('デモ映像', cx, cy - fs * 0.4)
+  ctx.fillStyle = '#ffffff'
+  ctx.fillText('デモ映像', cx, cy - fs * 0.4)
+  const fs2 = Math.round(R * 0.085)
+  ctx.font = `bold ${fs2}px "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif`
+  ctx.lineWidth = fs2 * 0.25
+  ctx.strokeText('動画を追加すると切り替わります', cx, cy + fs * 0.75)
+  ctx.fillStyle = '#ffe08a'
+  ctx.fillText('動画を追加すると切り替わります', cx, cy + fs * 0.75)
+}
 
 interface Props {
   videos: MediaItem[]
@@ -24,14 +111,19 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   })
 }
 
-export default function Preview({ videos, cuts, credits, style, aspect, resolution, duration, bgm, bgmStart, bgmVolume }: Props) {
+interface ExtraProps {
+  standalone: boolean
+}
+
+const Preview = forwardRef<PreviewHandle, Props & ExtraProps>(function Preview(
+  { videos, cuts, credits, style, aspect, resolution, duration, bgm, bgmStart, bgmVolume, standalone }, ref) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const videoEls = useRef<Map<string, HTMLVideoElement>>(new Map())
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const [layout, setLayout] = useState<Layout | null>(null)
   const [backdrop, setBackdrop] = useState<HTMLImageElement | null>(null)
   const [frame, setFrame] = useState<HTMLImageElement | null>(null)
-  const [roll, setRoll] = useState<HTMLImageElement | null>(null)
+  const [roll, setRoll] = useState<HTMLImageElement | HTMLCanvasElement | null>(null)
   const [time, setTime] = useState(0)
   const [playing, setPlaying] = useState(false)
   const timeRef = useRef(0)
@@ -49,11 +141,14 @@ export default function Preview({ videos, cuts, credits, style, aspect, resoluti
   useEffect(() => {
     let cancelled = false
     const q = `aspect=${encodeURIComponent(aspect)}&resolution=${resolution}`
-    Promise.all([
-      getLayout(aspect, resolution),
-      loadImage(`/api/assets/backdrop?${q}`),
-      loadImage(`/api/assets/frame?${q}`),
-    ]).then(([l, b, f]) => {
+    const tag = aspect === '16:9' ? '169' : '43'
+    const local = () =>
+      Promise.all([loadImage(assetUrl(`backdrop-${tag}.webp`)), loadImage(assetUrl(`frame-${tag}.webp`))]).then(
+        ([b, f]) => [clientLayout(aspect, resolution), b, f] as [Layout, HTMLImageElement, HTMLImageElement],
+      )
+    const remote = () =>
+      Promise.all([getLayout(aspect, resolution), loadImage(`/api/assets/backdrop?${q}`), loadImage(`/api/assets/frame?${q}`)])
+    ;(standalone ? local() : remote().catch(local)).then(([l, b, f]) => {
       if (cancelled) return
       setLayout(l)
       setBackdrop(b)
@@ -62,24 +157,31 @@ export default function Preview({ videos, cuts, credits, style, aspect, resoluti
     return () => {
       cancelled = true
     }
-  }, [aspect, resolution])
+  }, [aspect, resolution, standalone])
 
   // staff roll image (debounced)
   useEffect(() => {
     let cancelled = false
     const h = setTimeout(() => {
+      const localRoll = () => {
+        if (!cancelled) setRoll(renderCreditsCanvas(credits, style, aspect, resolution))
+      }
+      if (standalone) {
+        localRoll()
+        return
+      }
       creditsPreviewBlob(credits, style, aspect, resolution)
         .then((blob) => loadImage(URL.createObjectURL(blob)))
         .then((img) => {
           if (!cancelled) setRoll(img)
         })
-        .catch(() => undefined)
+        .catch(localRoll)
     }, 250)
     return () => {
       cancelled = true
       clearTimeout(h)
     }
-  }, [credits, style, aspect, resolution])
+  }, [credits, style, aspect, resolution, standalone])
 
   // video elements
   useEffect(() => {
@@ -90,14 +192,21 @@ export default function Preview({ videos, cuts, credits, style, aspect, resoluti
         el.src = v.url
         el.muted = true
         el.playsInline = true
+        el.setAttribute('playsinline', '')
+        el.setAttribute('webkit-playsinline', '')
         el.preload = 'auto'
-        el.crossOrigin = 'anonymous'
+        el.muted = true
+        el.className = 'hidden-media'
+        document.body.appendChild(el)
         map.set(v.id, el)
       }
     }
     for (const id of Array.from(map.keys())) {
       if (!videos.find((v) => v.id === id)) {
-        map.get(id)?.removeAttribute('src')
+        const el = map.get(id)
+        el?.pause()
+        el?.removeAttribute('src')
+        el?.remove()
         map.delete(id)
       }
     }
@@ -175,6 +284,8 @@ export default function Preview({ videos, cuts, credits, style, aspect, resoluti
           /* not ready */
         }
       }
+    } else if (videos.length === 0 || cuts.length === 0) {
+      drawDemo(ctx, layout, t)
     } else {
       ctx.fillStyle = '#8a8fa8'
       ctx.font = `${Math.round(H * 0.03)}px sans-serif`
@@ -194,7 +305,7 @@ export default function Preview({ videos, cuts, credits, style, aspect, resoluti
       }
       ctx.drawImage(roll, layout.roll_left, y)
     }
-  }, [layout, backdrop, frame, roll, locate, videoMap, style.scroll_mode, style.scroll_speed, total])
+  }, [layout, backdrop, frame, roll, locate, videoMap, style.scroll_mode, style.scroll_speed, total, videos.length, cuts.length])
 
   // sync video playback to timeline
   const syncVideos = useCallback(
@@ -265,6 +376,72 @@ export default function Preview({ videos, cuts, credits, style, aspect, resoluti
     }
   }
 
+
+  useEffect(() => {
+    ctl.current = { seek, toggle, total, playing }
+  })
+  const ctl = useRef<{ seek: (t: number) => void; toggle: () => void; total: number; playing: boolean }>({
+    seek, toggle, total, playing,
+  })
+
+  useImperativeHandle(ref, () => ({
+    canRecord: () => recordingSupported(),
+    record: async (onProgress) => {
+      const canvas = canvasRef.current
+      if (!canvas || !recordingSupported()) throw new Error('このブラウザは録画に対応していません')
+      const stream = canvas.captureStream(30)
+      let actx: AudioContext | null = null
+      const audioEl = audioRef.current
+      if (audioEl && bgm) {
+        try {
+          const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+          actx = new AC()
+          const srcNode = actx.createMediaElementSource(audioEl)
+          const dest = actx.createMediaStreamDestination()
+          const gain = actx.createGain()
+          gain.gain.value = 1
+          srcNode.connect(gain)
+          gain.connect(dest)
+          gain.connect(actx.destination)
+          dest.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr))
+          await actx.resume().catch(() => undefined)
+        } catch {
+          actx = null
+        }
+      }
+      const mime = pickMime()
+      const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 8_000_000 } : undefined)
+      const chunks: Blob[] = []
+      rec.ondataavailable = (e) => {
+        if (e.data && e.data.size) chunks.push(e.data)
+      }
+      const finished = new Promise<Blob>((resolve) => {
+        rec.onstop = () => resolve(new Blob(chunks, { type: rec.mimeType || 'video/webm' }))
+      })
+      ctl.current.seek(0)
+      await new Promise((r) => setTimeout(r, 150))
+      rec.start(500)
+      if (!ctl.current.playing) ctl.current.toggle()
+      const totalT = ctl.current.total
+      await new Promise<void>((resolve) => {
+        const iv = window.setInterval(() => {
+          const t = timeRef.current
+          onProgress?.(Math.min(1, t / totalT))
+          if (t >= totalT - 0.02) {
+            window.clearInterval(iv)
+            resolve()
+          }
+        }, 100)
+      })
+      await new Promise((r) => setTimeout(r, 200))
+      rec.stop()
+      const blob = await finished
+      stream.getTracks().forEach((tr) => tr.stop())
+      onProgress?.(1)
+      return blob
+    },
+  }))
+
   const fmt = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`
 
   return (
@@ -288,4 +465,6 @@ export default function Preview({ videos, cuts, credits, style, aspect, resoluti
       </div>
     </div>
   )
-}
+})
+
+export default Preview

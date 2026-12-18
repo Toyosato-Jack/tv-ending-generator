@@ -91,3 +91,46 @@ textarea.raw { width: 100%; font-family: ui-monospace, 'Noto Sans Mono CJK JP', 
 .job-msg { font-size: 13px; color: var(--muted); }
 .result-video { width: 100%; border-radius: 8px; background: #000; }
 .footer { margin-top: 24px; color: var(--muted); font-size: 12px; text-align: center; }
+
+/* ---- standalone mode note & hidden media ---- */
+.mode-note { padding: 10px 14px; border-radius: 8px; background: #1d1a10; border: 1px solid #5a4a1e; color: #f3e3b0; font-size: 13px; margin-bottom: 12px; line-height: 1.6; }
+.mode-note strong { color: var(--gold-2); margin-right: 4px; }
+.hidden-media { position: fixed; left: -2px; top: -2px; width: 1px; height: 1px; opacity: 0.01; pointer-events: none; }
+.preview-canvas { max-width: 100%; height: auto; }
+
+/* ---- smartphones (375px–430px) ---- */
+@media (max-width: 720px) {
+  .app { padding: 12px 10px 32px; overflow-x: hidden; }
+  .header { gap: 10px; align-items: flex-start; }
+  .header h1 { font-size: 20px; }
+  .header p { font-size: 12px; }
+  .logo-ring { width: 40px; height: 40px; border-width: 5px; flex: none; margin-top: 2px; }
+  .layout { gap: 12px; }
+  .panel { padding: 12px 10px; border-radius: 10px; }
+  .preview-panel { position: static; }
+  .preview-controls { flex-wrap: wrap; }
+  .preview-controls .btn { flex: 1 1 auto; }
+  .preview-controls input[type=range] { flex: 1 1 100%; order: 3; height: 32px; }
+  .timecode { min-width: 0; }
+  .row { align-items: stretch; }
+  .row label { flex: 1 1 140px; }
+  .row input.grow { flex: 1 1 100%; }
+  .btn { padding: 10px 14px; font-size: 14px; min-height: 42px; }
+  .btn.small { min-height: 36px; min-width: 36px; padding: 6px 10px; font-size: 13px; }
+  .btn.big { width: 100%; }
+  input, select, textarea { font-size: 16px; min-height: 42px; } /* 16px prevents iOS zoom on focus */
+  input[type=number] { width: 100%; max-width: 140px; }
+  input[type=range] { min-height: 32px; }
+  select { max-width: 100%; }
+  .dropzone { padding: 22px 12px; }
+  .media-list img, .thumb-ph { width: 64px; height: 36px; }
+  table.cuts { display: block; overflow-x: auto; }
+  table.cuts select { max-width: 120px; }
+  .credit-row { flex-wrap: wrap; }
+  .credit-row select { width: 100%; }
+  .credit-row .grow { flex: 1 1 60%; }
+  .role-edit { flex-direction: column; }
+  .role-input { width: 100%; }
+  .grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .render-box { align-items: stretch; }
+}
