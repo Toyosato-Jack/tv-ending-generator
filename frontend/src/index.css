@@ -1,0 +1,93 @@
+:root {
+  color-scheme: dark;
+  --bg: #070a14;
+  --panel: #0f1424;
+  --panel-2: #161d33;
+  --border: #26304d;
+  --text: #e8ecf7;
+  --muted: #8d97b5;
+  --gold: #f2c14e;
+  --gold-2: #ffdf8a;
+  --accent: #4f7cff;
+  font-family: 'Noto Sans JP', 'Noto Sans CJK JP', 'Hiragino Kaku Gothic ProN', 'Yu Gothic', Meiryo, sans-serif;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: radial-gradient(1200px 600px at 20% -10%, #1a2447 0%, transparent 60%),
+    radial-gradient(900px 500px at 100% 0%, #141b36 0%, transparent 60%), var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+}
+.app { max-width: 1600px; margin: 0 auto; padding: 18px 22px 40px; }
+.header { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
+.header h1 { margin: 0; font-size: 26px; letter-spacing: 0.04em; color: var(--gold-2); text-shadow: 0 0 18px rgba(242, 193, 78, 0.35); }
+.header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.logo-ring {
+  width: 52px; height: 52px; border-radius: 50%;
+  border: 7px solid var(--gold);
+  box-shadow: 0 0 18px rgba(255, 180, 50, 0.6), inset 0 0 10px rgba(255, 180, 50, 0.5), 0 0 0 5px #2a2a30;
+  background: #05070f;
+}
+.banner { padding: 10px 14px; border-radius: 8px; background: #1b2547; border: 1px solid var(--border); margin-bottom: 12px; display: flex; gap: 12px; align-items: center; }
+.banner.error { background: #3a1420; border-color: #7a2a3a; }
+.layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 1100px) { .layout { grid-template-columns: 1fr; } }
+.side { display: flex; flex-direction: column; gap: 16px; }
+.panel { background: linear-gradient(180deg, var(--panel-2), var(--panel)); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35); }
+.preview-panel { position: sticky; top: 12px; }
+.panel h2 { margin: 0 0 12px; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+.step { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--gold); color: #1a1200; font-weight: 800; font-size: 13px; }
+.preview-canvas { width: 100%; aspect-ratio: auto; background: #000; border-radius: 8px; display: block; border: 1px solid #000; }
+.preview-controls { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.preview-controls input[type=range] { flex: 1; }
+.timecode { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; min-width: 110px; text-align: right; }
+.row { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin: 8px 0; }
+.grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 10px 0; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+label.check { flex-direction: row; align-items: center; gap: 6px; padding-bottom: 6px; }
+input, select, textarea {
+  background: #0a0e1c; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font: inherit; font-size: 13px;
+}
+input[type=number] { width: 90px; }
+input[type=color] { padding: 2px; height: 32px; width: 60px; }
+input[type=range] { padding: 0; accent-color: var(--gold); }
+.grow { flex: 1; min-width: 0; }
+.full { width: 100%; }
+.btn { background: #1d2745; color: var(--text); border: 1px solid #33406a; border-radius: 7px; padding: 7px 12px; cursor: pointer; font: inherit; font-size: 13px; text-decoration: none; display: inline-block; }
+.btn:hover:not(:disabled) { background: #26345c; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn.primary { background: var(--accent); border-color: #6b90ff; color: white; }
+.btn.gold { background: linear-gradient(180deg, #ffd978, #d99a1e); color: #201500; border-color: #ffe6a3; font-weight: 700; }
+.btn.big { font-size: 16px; padding: 10px 22px; }
+.btn.small { padding: 3px 8px; font-size: 12px; }
+.btn.danger { border-color: #6a3340; }
+.btn.chip.active { background: #3a3120; border-color: var(--gold); color: var(--gold-2); }
+.dropzone { border: 2px dashed #3a4770; border-radius: 10px; padding: 18px; text-align: center; color: var(--muted); cursor: pointer; font-size: 13px; }
+.dropzone:hover { border-color: var(--gold); color: var(--text); }
+.media-list { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.media-list li { display: flex; gap: 10px; align-items: center; background: #0b1020; border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
+.media-list img, .thumb-ph { width: 80px; height: 45px; object-fit: cover; border-radius: 4px; background: #000; }
+.media-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.muted { color: var(--muted); font-size: 12px; margin: 4px 0; }
+.bgm-info { margin-top: 8px; }
+.bgm-info audio { width: 100%; margin: 6px 0; }
+table.cuts { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+table.cuts th, table.cuts td { border-bottom: 1px solid var(--border); padding: 4px; text-align: left; }
+table.cuts select { max-width: 180px; }
+.nowrap { white-space: nowrap; }
+.nowrap .btn { margin-right: 2px; }
+textarea.raw { width: 100%; font-family: ui-monospace, 'Noto Sans Mono CJK JP', monospace; line-height: 1.6; }
+.credits-editor { display: flex; flex-direction: column; gap: 6px; }
+.credit-row { display: flex; gap: 6px; align-items: flex-start; background: #0b1020; border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
+.credit-row select { width: 150px; }
+.role-edit { display: flex; gap: 6px; }
+.role-input { width: 130px; }
+.role-edit textarea { flex: 1; }
+.render-box { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.job { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+.progress { height: 10px; background: #0a0e1c; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); }
+.progress-bar { height: 100%; background: linear-gradient(90deg, #d99a1e, #ffe08a); transition: width 0.3s; }
+.job-msg { font-size: 13px; color: var(--muted); }
+.result-video { width: 100%; border-radius: 8px; background: #000; }
+.footer { margin-top: 24px; color: var(--muted); font-size: 12px; text-align: center; }
